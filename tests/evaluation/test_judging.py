@@ -9,7 +9,7 @@ from tests.conftest import Scripted
 from yaksh.diagnostics import describe_exception
 from yaksh.domain.conversations import Role, Transcript, Turn, WireEvent, WireEventKind
 from yaksh.domain.evaluations import DecidedBy, ItemRole, Outcome, UnsureKind, Verdict
-from yaksh.domain.language_models import ModelCallError
+from yaksh.domain.language_models import AnswerCutShortError, ModelCallError
 from yaksh.domain.rules import LlmRule, PhraseRule, RuleGate
 from yaksh.evaluation import judging
 from yaksh.evaluation.criteria import judge_criterion, judge_rule
@@ -136,6 +136,18 @@ def no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(judging, "WAITS_S", (0.0, 0.0, 0.0))
 
 
+@pytest.fixture
+def waited(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The waits between judge requests, kept and not waited for."""
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(judging.asyncio, "sleep", sleep)
+    return waits
+
+
 @pytest.mark.usefixtures("no_waits")
 async def test_a_temporary_failure_is_asked_again_and_then_puts_the_evaluation_off() -> None:
     busy = ModelCallError("HTTP 429", temporary=True)
@@ -145,6 +157,48 @@ async def test_a_temporary_failure_is_asked_again_and_then_puts_the_evaluation_o
         await criterion(Scripted(busy, busy, busy, busy))
 
     assert (recovered.outcome, len(recovered.attempts)) == (Outcome.PASS, 3)
+
+
+def cut() -> AnswerCutShortError:
+    return AnswerCutShortError("cut short (max_output_tokens)", temporary=False)
+
+
+async def test_an_answer_that_was_cut_short_is_asked_for_once_more_at_once(
+    waited: list[float],
+) -> None:
+    model = Scripted(cut(), answer())
+    recovered = await criterion(model)
+    cut_twice = await criterion(Scripted(cut(), cut()))
+
+    assert (recovered.outcome, recovered.re_asks) == (Outcome.PASS, 0)
+    assert [attempt.error for attempt in recovered.attempts] == [str(cut()), None]
+    assert model.requests[0] == model.requests[1]
+    assert (cut_twice.outcome, cut_twice.error_reason) == (Outcome.ERROR, "answer_cut_short")
+    assert len(cut_twice.attempts) == 2
+    assert waited == []
+
+
+async def test_an_answer_that_was_cut_short_leaves_the_re_ask_about_wrong_quotes() -> None:
+    wrong = answer(evidence=[{"turn": 2, "quote": "ninety five dollars"}])
+    model = Scripted(cut(), wrong, cut(), answer())
+
+    found = await criterion(model)
+
+    first, second, third, fourth = model.requests
+    assert (found.outcome, found.re_asks) == (Outcome.PASS, 1)
+    assert first == second and third == fourth
+    assert "is not in turn 2" in third
+
+
+async def test_an_answer_that_was_cut_short_uses_up_no_wait_of_an_outage(
+    waited: list[float],
+) -> None:
+    busy = ModelCallError("HTTP 429", temporary=True)
+
+    with pytest.raises(JudgeUnavailable):
+        await criterion(Scripted(busy, cut(), busy, busy, busy))
+
+    assert waited == [*judging.WAITS_S]
 
 
 async def test_an_agent_rule_that_does_not_apply_is_not_applicable_whatever_it_says() -> None:

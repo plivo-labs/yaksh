@@ -12,7 +12,7 @@ from openai import AsyncOpenAI, omit
 from openai.types.responses import Response
 from pipecat.services.openai.responses.llm import _THINKING_DEFAULTS, _model_name
 
-from yaksh.domain.language_models import ModelAnswer, ModelCallError
+from yaksh.domain.language_models import AnswerCutShortError, ModelAnswer, ModelCallError
 
 log = logging.getLogger(__name__)
 
@@ -113,7 +113,8 @@ class OpenAIJsonModel:
         if response.status != "completed":
             details = response.incomplete_details
             reason = details.reason if details and details.reason else response.status
-            raise ModelCallError(f"the model's answer was cut short ({reason})", temporary=False)
+            error = AnswerCutShortError if reason == "max_output_tokens" else ModelCallError
+            raise error(f"the model's answer was cut short ({reason})", temporary=False)
         if response.usage:
             log.info(
                 "model %s answered %s: %d tokens in, %d out",

@@ -2,10 +2,12 @@ import asyncio
 import json
 from typing import Any
 
+import pytest
+
 from tests.conftest import Scripted
 from yaksh.domain.conversations import Role, Turn
 from yaksh.domain.evaluations import Outcome
-from yaksh.domain.language_models import ModelCallError
+from yaksh.domain.language_models import AnswerCutShortError, ModelCallError
 from yaksh.evaluation.sources import Document, judge_hallucination, judge_instructions
 
 TURNS = [
@@ -122,16 +124,19 @@ async def test_a_source_judge_can_quote_the_agents_own_record_but_not_what_it_he
     assert "Record line R2 is what the agent heard from the caller" in model.requests[1]
 
 
-async def test_a_source_judge_that_times_out_is_its_items_error_at_once() -> None:
-    busy = ModelCallError("timed out", temporary=True)
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ModelCallError("timed out", temporary=True), "judge_unavailable"),
+        (AnswerCutShortError("cut short", temporary=False), "answer_cut_short"),
+    ],
+)
+async def test_a_source_judge_that_gives_no_answer_is_its_items_error_at_once(
+    error: ModelCallError, reason: str
+) -> None:
+    found = await instructions(Scripted(error))
 
-    found = await instructions(Scripted(busy))
-
-    assert (found.outcome, found.error_reason, len(found.attempts)) == (
-        Outcome.ERROR,
-        "judge_unavailable",
-        1,
-    )
+    assert (found.outcome, found.error_reason, len(found.attempts)) == (Outcome.ERROR, reason, 1)
 
 
 async def test_sources_too_large_for_one_request_are_an_error_with_no_model_call() -> None:

@@ -6,7 +6,7 @@ from pydantic import SecretStr
 from tests.conftest import FakeProvider, response_body
 from yaksh.api.providers import Providers
 from yaksh.domain.errors import UnavailableError
-from yaksh.domain.language_models import ModelCallError
+from yaksh.domain.language_models import AnswerCutShortError, ModelCallError
 from yaksh.domain.settings import AppSettings, Llm, Secrets
 from yaksh.integrations.openai_models import OpenAIJsonModel
 
@@ -88,19 +88,11 @@ async def test_scenario_generation_is_off_without_a_saved_key() -> None:
         ((200, response_body("not json")), "the model's answer is not JSON"),
         ((200, response_body("[1, 2]")), "the model's answer is not a JSON object"),
         (
-            (200, response_body('{"answer": "ye"', incomplete="max_output_tokens")),
-            r"cut short \(max_output_tokens\)",
-        ),
-        (
-            (200, response_body('{"answer": "no"}', incomplete="content_filter")),
-            r"cut short \(content_filter\)",
-        ),
-        (
             (400, {"error": {"message": "bad schema", "type": "invalid_request_error"}}),
             "the model call failed: HTTP 400 invalid_request_error",
         ),
     ],
-    ids=["refusal", "not json", "not an object", "too long", "filtered", "rejected"],
+    ids=["refusal", "not json", "not an object", "rejected"],
 )
 async def test_unusable_answers_are_reported_as_unavailable(
     provider: tuple[str, FakeProvider], reply: tuple[int, dict[str, Any]], message: str
@@ -110,6 +102,22 @@ async def test_unusable_answers_are_reported_as_unavailable(
 
     with pytest.raises(UnavailableError, match=message):
         await ask(OpenAIJsonModel.openai("sk-test", "gpt-4.1", base_url=f"{base}/v1", timeout_s=30))
+
+
+@pytest.mark.parametrize(
+    ("incomplete", "error"),
+    [("max_output_tokens", AnswerCutShortError), ("content_filter", ModelCallError)],
+)
+async def test_only_an_answer_at_its_token_limit_is_reported_as_cut_short(
+    provider: tuple[str, FakeProvider], incomplete: str, error: type[ModelCallError]
+) -> None:
+    base, fake = provider
+    fake.reply = (200, response_body('{"answer": "ye"', incomplete=incomplete))
+
+    with pytest.raises(ModelCallError, match=rf"cut short \({incomplete}\)") as raised:
+        await ask(OpenAIJsonModel.openai("sk-test", "gpt-4.1", base_url=f"{base}/v1", timeout_s=30))
+
+    assert raised.type is error and not raised.value.temporary
 
 
 async def test_a_failure_message_never_repeats_the_providers_response(

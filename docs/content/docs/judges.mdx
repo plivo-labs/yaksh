@@ -42,6 +42,8 @@ An agent rule checks only the calls of its **Answered by** value: the caller, th
 
 Code checks each quote against its turn, and an answer that fails the checks is asked again once. A second failure makes the item an error, `invalid_evidence`. Instruction adherence, hallucination and the caller check only report: they do not change the scenario verdict, but a caller check can block a criterion that Yaksh's caller likely broke, or that the test's turn or time limit cut off.
 
+When the **Output tokens per request** limit cuts an answer short, Yaksh sends the same request once more. If the second answer is cut short too, the item is an error, `answer_cut_short`. For instruction adherence and hallucination, the first such answer is the error.
+
 The caller check counts only a wrong fact, an act against the instructions, an invented value, a scripted line that the caller did not say although it had a turn, or a hang-up by the caller that its instructions did not allow. An early answer, two lines in one turn, other words with the same meaning, or a goodbye is not a finding: real callers do these. See decision 0024.
 
 ## Jev
