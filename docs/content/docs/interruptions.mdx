@@ -43,6 +43,7 @@ A wait starts each time the agent says the phrase. With no phrase, a wait starts
 ## Phrases
 
 - A phrase matches whole words only: "fee" does not match "coffee", although a phrase rule finds it there.
+- A number in digits matches whole, here and in a phrase rule: "$50" does not match "$150" or "$50.25".
 - As in a phrase rule, numbers, dates and times match in words or in digits. Number words match their digits: "first visit" also matches "1st visit" and "one visit". Digits do not join across punctuation: "five five five, oh one four two" does not match "5550142".
 - A wait starts when the speech-to-text gives the phrase, a short time after the agent says it. A phrase at the end of an agent turn can come after the turn ended. Then no wait starts. A short VAD stop in Settings ends the agent's turns sooner, so this happens more often. The speech-to-text can still add to a number at the end of the words. Thus a phrase that ends with a number matches when a word or a punctuation mark comes after the number.
 - A phrase needs the words of the agent while it speaks. Deepgram, AssemblyAI and Soniox give partial words. Gladia gives words only at short pauses, at most 5 s apart, so its waits can start later. Sarvam gives the words only after the agent stops, so a run start refuses a scenario with a phrase when Settings use Sarvam. A line with no phrase works with all providers.

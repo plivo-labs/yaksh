@@ -15,7 +15,7 @@ from yaksh.domain.language_models import JsonModel, ModelAnswer, ModelCallError
 from yaksh.evaluation.evidence import EVIDENCE_VIEW_VERSION
 from yaksh.evaluation.limit import Slots
 
-CODE_CHECKS_VERSION = 1
+CODE_CHECKS_VERSION = 2
 
 type Check = Callable[[dict[str, Any]], tuple[list[str], list[str]]]
 """An answer's problems: hard ones always need a new answer, soft ones get one question."""
