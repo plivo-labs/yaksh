@@ -25,14 +25,22 @@ TENS = {
 }  # fmt: skip
 NUMBER_WORDS = {*UNITS, *TEENS, *TENS, "hundred", "thousand"}
 YEAR_CENTURIES = {"18", "19", "20"}
+GROUPED = re.compile(r"(?<!\d)(?<!\d[.,])(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?!,?\d)")
+"""A number with commas, by thousands or as in India: "1,250", "1,50,000"."""
+DOTTED = re.compile(r"(?<!\d)\d+(?:\.\d+)+")
+
+
+def written(text: str) -> str:
+    """The text as written, without case, and with no mark inside a number but a decimal point."""
+    text = GROUPED.sub(lambda number: number[0].replace(",", ""), text.casefold())
+    return DOTTED.sub(points, text)
 
 
 def canonical(text: str) -> str:
-    text = text.casefold()
+    text = written(text)
     text = re.sub(r"(?<![a-z])([ap])\.?\s?m\b\.?", r"\1m", text)
     text = re.sub(r"\b(\d{1,2})\.(\d{2})(?=\s?[ap]m\b)", r"\1:\2", text)
     text = re.sub(r"(\d)(?:st|nd|rd|th)\b", r"\1", text)
-    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
     found = tokens(text.replace("-", " "))
     words: list[str] = []
     run: list[str] = []
@@ -51,16 +59,24 @@ def canonical(text: str) -> str:
     return " ".join(words)
 
 
+def points(dotted: re.Match[str]) -> str:
+    """A price or a rate keeps its point, such as "1.5" or "99.50". The points of a date or a
+    phone number, such as "12.05.2026" or "555.0142", only separate."""
+    _, *rest = dotted[0].split(".")
+    return dotted[0] if len(rest) == 1 and len(rest[0]) <= 2 else dotted[0].replace(".", " ")
+
+
 def tokens(text: str) -> list[tuple[str, str]]:
-    """Words (letters with their combining marks, in any script), numbers (with a time's colon,
-    in any script's digits, as ASCII digits) and punctuation marks, which end a run of number
-    words. Spaces separate tokens."""
+    """Words (letters with their combining marks, in any script), numbers (with a time's colon
+    or a decimal point, in any script's digits, as ASCII digits) and punctuation marks, which
+    end a run of number words. Spaces separate tokens."""
     found: list[tuple[str, str]] = []
     current: list[str] = []
     current_kind: str | None = None
-    for char in text:
+    for index, char in enumerate(text):
         category = unicodedata.category(char)
-        if category == "Nd" or (char == ":" and current_kind == "number"):
+        joins = char == ":" or (char == "." and text[index + 1 : index + 2].isdigit())
+        if category == "Nd" or (joins and current_kind == "number"):
             kind: str | None = "number"
             char = str(unicodedata.digit(char)) if category == "Nd" else char
         elif category[0] in "LM":
@@ -145,7 +161,11 @@ def numbers(run: list[str]) -> list[str]:
 def compact(text: str) -> str:
     """Canonical form without the spaces between digits, so "555 0142" is "5550142" however the
     digits were grouped."""
-    return re.sub(r"(?<=\d) (?=\d)", "", canonical(text))
+    return join_digits(canonical(text))
+
+
+def join_digits(text: str) -> str:
+    return re.sub(r"(?<=\d) (?=\d)", "", text)
 
 
 def count(text: str, part: str) -> int:
@@ -153,13 +173,13 @@ def count(text: str, part: str) -> int:
     numbers, dates and times in one form, whichever finds more. Digits are not joined across
     punctuation, so "fifty. Five" holds no 505, but words are: "Okay, so your total" holds
     "okay so your total". `contains` also finds part inside a longer word, as phrase rules do."""
-    written = whole(text.casefold(), part.casefold())
+    as_written = whole(written(text), written(part))
     one_form = compact(part)
     if not one_form:
-        return written
+        return as_written
     pieces = re.split(r"[.,;!?](?=\s|$)", text)
     joined = " ".join(piece for piece in map(compact, pieces) if piece)
-    return max(written, whole(joined, one_form))
+    return max(as_written, whole(joined, one_form))
 
 
 def settled(text: str) -> str:
@@ -177,7 +197,8 @@ def whole(text: str, part: str) -> int:
     found = start = 0
     while (at := text.find(part, start)) != -1:
         end = at + len(part)
-        if (at and in_word(text[at - 1])) or (end < len(text) and in_word(text[end])):
+        in_longer_word = (at and in_word(text[at - 1])) or (end < len(text) and in_word(text[end]))
+        if in_longer_word or splits_number(text, at) or splits_number(text, end):
             start = at + 1
         else:
             found += 1
@@ -192,9 +213,33 @@ def in_word(char: str) -> bool:
 
 
 def contains(text: str, part: str) -> bool:
-    """Whether part is in text: as written, or with numbers, dates and times in one form. The
-    written compare comes first, so a quote that stops inside a spoken number, such as "twenty"
-    out of "twenty five", still counts."""
-    if part.casefold() in text.casefold():
+    """Whether part is in text: as written, or with numbers, dates and times in one form. Part
+    can stop inside a longer word or a spoken number, such as "twenty" out of "twenty five", but
+    not inside a number in digits: "$50" is not in "$150" or "$50.25". A part with no word or
+    number is in no text."""
+    one_form = canonical(part)
+    if not one_form:
+        return False
+    if holds(written(text), written(part)):
         return True
-    return compact(part) in compact(text)
+    text = canonical(text)
+    return holds(text, one_form) or holds(join_digits(text), join_digits(one_form))
+
+
+def holds(text: str, part: str) -> bool:
+    """Whether part is in text with no number cut."""
+    at = text.find(part)
+    while at != -1:
+        if not splits_number(text, at) and not splits_number(text, at + len(part)):
+            return True
+        at = text.find(part, at + 1)
+    return False
+
+
+def splits_number(text: str, at: int) -> bool:
+    """Whether a cut at this place goes through a number, also next to its point. "4500" is all
+    of "4500.00"."""
+    before, after = text[max(at - 2, 0) : at], text[at : at + 4]
+    if re.match(r"\.00?(?!\d)", after):
+        return False
+    return bool(re.search(r"\d\.?$", before) and re.match(r"\.?\d", after))
