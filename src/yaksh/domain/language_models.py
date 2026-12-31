@@ -23,6 +23,11 @@ class ModelCallError(UnavailableError):
         self.temporary = temporary
 
 
+class AnswerCutShortError(ModelCallError):
+    """The answer reached the output token limit before it ended. Not an outage: the next
+    answer to the same request can be shorter."""
+
+
 class JsonModel(Protocol):
     """A language model that answers with one JSON object matching a strict schema."""
 

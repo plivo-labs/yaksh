@@ -11,7 +11,12 @@ from importlib import resources
 from typing import Any
 
 from yaksh.domain.evaluations import DecidedBy, ItemRole, Outcome, UnsureKind
-from yaksh.domain.language_models import JsonModel, ModelAnswer, ModelCallError
+from yaksh.domain.language_models import (
+    AnswerCutShortError,
+    JsonModel,
+    ModelAnswer,
+    ModelCallError,
+)
 from yaksh.evaluation.evidence import EVIDENCE_VIEW_VERSION
 from yaksh.evaluation.limit import Slots
 
@@ -148,9 +153,12 @@ async def answer(
 ) -> ModelAnswer | str:
     """The model's answer, or why it gave none. A temporary failure is asked again after each
     wait; when the waits run out, it puts the evaluation off with JudgeUnavailable if it can
-    be tried again later, else it is the item's error. An impatient ask does not wait."""
-    failure: ModelCallError | None = None
-    for wait in (*(WAITS_S if patient else ()), None):
+    be tried again later, else it is the item's error. After an answer that was cut short,
+    the same request is sent once more, and the waits stay for temporary failures. An
+    impatient ask gets one try."""
+    waits = iter(WAITS_S if patient else ())
+    cut_short = False
+    while True:
         async with slots:
             started = time.monotonic()
             try:
@@ -163,6 +171,11 @@ async def answer(
                         sha256(request), None, None, None, None, elapsed_ms(started), str(error)
                     )
                 )
+                if isinstance(error, AnswerCutShortError):
+                    if cut_short or not patient:
+                        return "answer_cut_short"
+                    cut_short = True
+                    continue
                 if not error.temporary:
                     return "judge_failed"
                 failure = error
@@ -179,8 +192,10 @@ async def answer(
                     )
                 )
                 return answered
-        if wait is not None:
-            await asyncio.sleep(wait)
+        wait = next(waits, None)
+        if wait is None:
+            break
+        await asyncio.sleep(wait)
     if retry_later:
         raise JudgeUnavailable(str(failure)) from failure
     return "judge_unavailable"

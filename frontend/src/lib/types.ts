@@ -1841,6 +1841,7 @@ export const UNSURE_TEXT: Record<UnsureKind, string> = {
 export const ERROR_TEXT: Record<string, string> = {
   judge_unavailable: "The judge model was not available.",
   judge_failed: "The judge model refused, rejected the request or stopped before its answer ended.",
+  answer_cut_short: "The judge model's answer reached its length limit before it ended.",
   invalid_evidence: "The judge's quotes did not match the call, twice.",
   sources_too_large: "The config or the documents are too large for one request.",
   pattern_timeout: "The pattern ran past its time limit.",
